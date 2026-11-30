@@ -38,6 +38,19 @@ public interface IBooruApiLoader : IGetArtworkService
     async Task<IArtworkInfo> IGetArtworkService.GetArtworkAsync(string id, CancellationToken token)
         => await GetPostAsync(id);
 
+    ValueTask<ArtworkPage> IGetArtworkService.GetPageAsync(
+        IPagedArtwork artwork,
+        int pageIndex,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (artwork is not Post post || artwork.Platform != Platform)
+            throw new ArgumentException("Expected a post from this Booru service.", nameof(artwork));
+        if (pageIndex is not 0)
+            throw new ArgumentOutOfRangeException(nameof(pageIndex));
+        return ValueTask.FromResult(post.GetPage());
+    }
+
     Task<Post> GetPostAsync(string postId);
 
     Task<Post?> GetPostByMd5Async(string md5);
@@ -94,66 +107,112 @@ public record Post(
     SafeRating SafeRating,
     IReadOnlyList<Tag> Tags,
     IReadOnlyList<Note>? Notes,
-    PostIdentity? Parent = null) : ISingleImage, ISerializable
+    PostIdentity? Parent = null) : IPagedArtwork, ISerializable
 {
-    [JsonIgnore] string IIdentityInfo.Id => Id.Id;
+    [JsonIgnore]
+    string IIdentityInfo.Id => Id.Id;
 
-    [JsonIgnore] string IPlatformInfo.Platform => Id.Platform;
+    [JsonIgnore]
+    string IPlatformInfo.Platform => Id.Platform;
 
-    [JsonIgnore] ILookup<ITagCategory, ITag> IArtworkInfo.Tags => Tags.ToLookup(t => t.Category, ITag (t) => t);
+    [JsonIgnore]
+    ILookup<ITagCategory, ITag> IArtworkInfo.Tags => Tags.ToLookup(t => t.Category, ITag (t) => t);
 
     [JsonIgnore]
     [field: AllowNull, MaybeNull]
-    IReadOnlyCollection<IImageFrame> IArtworkInfo.Thumbnails => field ??= ((Func<IReadOnlyCollection<IImageFrame>>) (() =>
+    IReadOnlyCollection<FileSource> IArtworkInfo.Thumbnails => field ??= UgoiraFrameDelays is { Count: > 0 }
+        ?
+        [
+            .. GetPreviewSources().Where(source =>
+                !source.Uri.AbsolutePath.EndsWith(".webm", StringComparison.OrdinalIgnoreCase))
+        ]
+        : GetPreviewSources();
+
+    private List<FileSource> GetPreviewSources()
     {
-        var temp = new List<IImageFrame>();
-        if (PreviewUrl is not null)
-            temp.Add(new ImageFrame(
-                IImageSize.Uniform(this, Id.PlatformType switch
+        var previews = new List<FileSource>();
+        if (Uri.TryCreate(PreviewUrl, UriKind.Absolute, out var preview))
+        {
+            var size = IImageSize.Uniform(this, Id.PlatformType switch
+            {
+                PlatformType.Danbooru => 180,
+                PlatformType.Gelbooru or PlatformType.Rule34 => 250,
+                PlatformType.Yandere => 300,
+                PlatformType.Sankaku => 600,
+                _ => 100
+            });
+            previews.Add(new FileSource(size, preview));
+        }
+        if (Uri.TryCreate(SampleUrl, UriKind.Absolute, out var sample) && sample != preview)
+        {
+            var size = Id.PlatformType is PlatformType.Yandere
+                ? IImageSize.Uniform(this, 1500)
+                : IImageSize.FixWidth(this, Id.PlatformType switch
                 {
-                    PlatformType.Danbooru => 180,
-                    PlatformType.Gelbooru or PlatformType.Rule34 => 250,
-                    PlatformType.Yandere => 300,
-                    PlatformType.Sankaku => 600,
-                    _ => 100
-                })) { ImageUri = new Uri(PreviewUrl) });
-        if (SampleUrl is not null)
-            temp.Add(new ImageFrame(
-                Id.PlatformType is PlatformType.Yandere
-                    ? IImageSize.Uniform(this, 1500)
-                    : IImageSize.FixWidth(this, Id.PlatformType switch
-                    {
-                        PlatformType.Danbooru or PlatformType.Gelbooru or PlatformType.Rule34 => 850,
-                        PlatformType.Sankaku => 2000,
-                        _ => 1000
-                    })) { ImageUri = new Uri(SampleUrl) });
-        return temp;
-    }))();
+                    PlatformType.Danbooru or PlatformType.Gelbooru or PlatformType.Rule34 => 850,
+                    PlatformType.Sankaku => 2000,
+                    _ => 1000
+                });
+            previews.Add(new FileSource(size, sample));
+        }
+        return previews;
+    }
 
-    [JsonIgnore] IReadOnlyDictionary<string, object> IArtworkInfo.AdditionalInfo => new Dictionary<string, object>();
+    internal ArtworkPage GetPage()
+    {
+        var previews = GetPreviewSources();
+        var original = Uri.TryCreate(OriginalUrl, UriKind.Absolute, out var uri)
+            ? new FileSource(this, uri)
+            {
+                ByteSize = ByteSize
+            }
+            : null;
+        if (original is not null && UgoiraFrameDelays is { Count: > 0 } delays)
+        {
+            var zip = new ZipFrameSource(this, original.Uri, delays);
+            return new ArtworkPage(zip)
+            {
+                Previews = [.. previews.Where(source => source.Uri != original.Uri)]
+            };
+        }
+        var display = previews.PickMax() ?? original ?? previews.FirstOrDefault()
+            ?? throw new InvalidOperationException($"Post {Id.Id} has no available image.");
+        if (original?.Uri == display.Uri)
+        {
+            display = original;
+            original = null;
+        }
+        return new ArtworkPage(display, original)
+        {
+            Previews =
+            [
+                .. previews.Where(source => source.Uri != display.Uri && source.Uri != original?.Uri)
+            ]
+        };
+    }
 
-    /// <summary>
-    /// TODO: 是否会有gif格式的图片？实现IImageSet
-    /// </summary>
     [JsonIgnore]
-    ImageType IArtworkInfo.ImageType => ImageType.SingleImage;
-    /*
-    UgoiraFrameDelays is null
-        ? ChildrenIds is null
-            ? ImageType.SingleImage
-            : ImageType.ImageSet
-        : ImageType.SingleAnimatedImage;
-    */
+    IReadOnlyDictionary<string, object> IArtworkInfo.AdditionalInfo => new Dictionary<string, object>();
 
-    [JsonIgnore] int IArtworkInfo.TotalFavorite => -1;
+    [JsonIgnore]
+    ImageType IArtworkInfo.ImageType => UgoiraFrameDelays is { Count: > 0 }
+        ? ImageType.SingleAnimatedImage
+        : ImageType.SingleImage;
 
-    [JsonIgnore] int IArtworkInfo.TotalView => -1;
+    [JsonIgnore]
+    int IArtworkInfo.TotalFavorite => -1;
 
-    [JsonIgnore] bool IArtworkInfo.IsFavorite => false;
+    [JsonIgnore]
+    int IArtworkInfo.TotalView => -1;
 
-    [JsonIgnore] public bool IsAiGenerated => false;
+    [JsonIgnore]
+    bool IArtworkInfo.IsFavorite => false;
 
-    [JsonIgnore] string IArtworkInfo.Description => "";
+    [JsonIgnore]
+    public bool IsAiGenerated => false;
+
+    [JsonIgnore]
+    string IArtworkInfo.Description => "";
 
     [JsonIgnore]
     public Uri WebsiteUri => new(Id.PlatformType switch
@@ -166,19 +225,25 @@ public record Post(
         _ => throw new ArgumentOutOfRangeException(nameof(Id.PlatformType))
     });
 
-    [JsonIgnore] public Uri AppUri => new Uri($"pixeval://{Id.PlatformType}/{Id.Id}");
+    [JsonIgnore]
+    public Uri AppUri => new Uri($"pixeval://{Id.PlatformType}/{Id.Id}");
 
-    [JsonIgnore] IPreloadableList<IUser> IArtworkInfo.Authors => [];
+    [JsonIgnore]
+    IReadOnlyList<IUser> IArtworkInfo.Authors => [];
 
-    [JsonIgnore] IPreloadableList<IUser> IArtworkInfo.Uploaders => [Uploader];
+    [JsonIgnore]
+    IReadOnlyList<IUser> IArtworkInfo.Uploaders => [Uploader];
 
-    [JsonIgnore] string IArtworkInfo.Title => "";
+    [JsonIgnore]
+    string IArtworkInfo.Title => "";
 
-    [JsonIgnore] int IImageSize.Width => FileResolution.Width;
+    [JsonIgnore]
+    int IImageSize.Width => FileResolution.Width;
 
-    [JsonIgnore] int IImageSize.Height => FileResolution.Height;
+    [JsonIgnore]
+    int IImageSize.Height => FileResolution.Height;
 
-    [JsonIgnore] Uri IImageFrame.ImageUri => new(OriginalUrl);
+    int IPagedArtwork.PageCount => 1;
 
     public IReadOnlyList<int>? UgoiraFrameDelays { get; init; }
 
@@ -186,11 +251,14 @@ public record Post(
 
     public IReadOnlyList<Pool>? Pools { get; init; }
 
-    [JsonIgnore] public Func<Post, Task<IReadOnlyList<PostIdentity>>>? ChildrenIdsGetter { get => SwapReturn(ref field); init; }
+    [JsonIgnore]
+    public Func<Post, Task<IReadOnlyList<PostIdentity>>>? ChildrenIdsGetter { get => SwapReturn(ref field); init; }
 
-    [JsonIgnore] public Func<Post, Task<IReadOnlyList<Pool>>>? PoolsGetter { get => SwapReturn(ref field); init; }
+    [JsonIgnore]
+    public Func<Post, Task<IReadOnlyList<Pool>>>? PoolsGetter { get => SwapReturn(ref field); init; }
 
-    [JsonIgnore] public Func<Post, Task<IReadOnlyList<Note>>>? NotesGetter { get => SwapReturn(ref field); init; }
+    [JsonIgnore]
+    public Func<Post, Task<IReadOnlyList<Note>>>? NotesGetter { get => SwapReturn(ref field); init; }
 
     private static T? SwapReturn<T>(ref T? field) where T : class
     {
@@ -199,13 +267,12 @@ public record Post(
         return temp;
     }
 
-    [JsonIgnore] public int SetIndex => -1;
-
     public string Serialize() => JsonSerializer.Serialize(this, PostJsonSerializerContext.Default.Post);
 
     public static Post Deserialize(string data) => JsonSerializer.Deserialize(data, PostJsonSerializerContext.Default.Post)!;
 
-    [JsonIgnore] public string SerializeKey => typeof(Post).FullName!;
+    [JsonIgnore]
+    public string SerializeKey => typeof(Post).FullName!;
 }
 
 public enum ExistState { Exist, MarkDeleted, Deleted }
@@ -280,7 +347,8 @@ public record Uploader(string Id, string Name, PlatformType Platform) : IUser
 {
     string IPlatformInfo.Platform => Platform.GetString();
 
-    [JsonIgnore] public string Description => "";
+    [JsonIgnore]
+    public string Description => "";
 
     [JsonIgnore]
     public Uri WebsiteUri { get; } = new(Platform switch
@@ -293,13 +361,17 @@ public record Uploader(string Id, string Name, PlatformType Platform) : IUser
         _ => throw new ArgumentOutOfRangeException(nameof(Platform))
     });
 
-    [JsonIgnore] public Uri? AppUri => null;
+    [JsonIgnore]
+    public Uri? AppUri => null;
 
-    [JsonIgnore] public IReadOnlyCollection<IImageFrame> Avatar => [];
+    [JsonIgnore]
+    public IReadOnlyCollection<FileSource> Avatar => [];
 
-    [JsonIgnore] public IReadOnlyDictionary<string, Uri> ContactInformation => new Dictionary<string, Uri>();
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, Uri> ContactInformation => new Dictionary<string, Uri>();
 
-    [JsonIgnore] public IReadOnlyDictionary<string, object> AdditionalInfo => new Dictionary<string, object>();
+    [JsonIgnore]
+    public IReadOnlyDictionary<string, object> AdditionalInfo => new Dictionary<string, object>();
 }
 
 public record struct Position(int Top, int Left);

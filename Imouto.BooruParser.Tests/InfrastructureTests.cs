@@ -7,6 +7,7 @@ using Imouto.BooruParser.Implementations.Rule34;
 using Imouto.BooruParser.Implementations.Sankaku;
 using Imouto.BooruParser.Implementations.Yandere;
 using Microsoft.Extensions.DependencyInjection;
+using Misaki;
 using Moq;
 using Xunit;
 
@@ -14,6 +15,75 @@ namespace Imouto.BooruParser.Tests;
 
 public class InfrastructureTests
 {
+    [Fact]
+    public async Task MisakiResolvesSinglePageFromTheSavedPost()
+    {
+        var post = new Post(
+            new("123", "", PlatformType.Danbooru),
+            "https://example.org/original.png",
+            "https://example.org/sample.jpg",
+            "https://example.org/preview.jpg",
+            ExistState.Exist,
+            DateTimeOffset.UnixEpoch,
+            new Uploader("1", "artist", PlatformType.Danbooru),
+            null,
+            new Size(1200, 900),
+            12345,
+            SafeRating.General,
+            [],
+            null);
+        var restored = Post.Deserialize(post.Serialize());
+        using var provider = new ServiceCollection().AddBooruParsers().BuildServiceProvider();
+        var service = provider.GetRequiredKeyedService<IGetArtworkService>(IPlatformInfo.Danbooru);
+        var page = await service.GetPageAsync(restored, 0);
+        Assert.Equal(1, ((IPagedArtwork) restored).PageCount);
+        Assert.Equal(post.SampleUrl, Assert.IsType<FileSource>(page.Display).Uri.AbsoluteUri);
+        var original = Assert.IsType<FileSource>(page.Original);
+        Assert.Equal(post.OriginalUrl, original.Uri.AbsoluteUri);
+        Assert.Equal(post.ByteSize, original.ByteSize);
+        var preview = Assert.IsType<FileSource>(Assert.Single(page.Previews));
+        Assert.Equal(post.PreviewUrl, preview.Uri.AbsoluteUri);
+        Assert.Equal(post.Uploader, Assert.Single(((IArtworkInfo) restored).Uploaders));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
+            () => service.GetPageAsync(restored, 1).AsTask());
+    }
+
+    [Fact]
+    public async Task DanbooruUgoiraUsesTheZipAndKeepsItsWebmPreview()
+    {
+        var post = new Post(
+            new("123", "", PlatformType.Danbooru),
+            "https://example.org/original.zip",
+            "https://example.org/sample.webm",
+            "https://example.org/cover.jpg",
+            ExistState.Exist,
+            DateTimeOffset.UnixEpoch,
+            new Uploader("1", "artist", PlatformType.Danbooru),
+            null,
+            new Size(1200, 900),
+            12345,
+            SafeRating.General,
+            [],
+            null)
+        {
+            UgoiraFrameDelays = [100, 150]
+        };
+        var restored = Post.Deserialize(post.Serialize());
+        using var provider = new ServiceCollection().AddBooruParsers().BuildServiceProvider();
+        var service = provider.GetRequiredKeyedService<IGetArtworkService>(IPlatformInfo.Danbooru);
+        var page = await service.GetPageAsync(restored, 0);
+
+        var zip = Assert.IsType<ZipFrameSource>(page.Display);
+        Assert.Equal(post.OriginalUrl, zip.Uri.AbsoluteUri);
+        Assert.Equal(post.UgoiraFrameDelays, zip.Delays);
+        Assert.Null(page.Original);
+        Assert.Equal(
+            new[] { post.PreviewUrl, post.SampleUrl },
+            page.Previews.Cast<FileSource>().Select(source => source.Uri.AbsoluteUri));
+        var cover = Assert.Single(((IArtworkInfo) restored).Thumbnails);
+        Assert.Equal(post.PreviewUrl, cover.Uri.AbsoluteUri);
+    }
+
     [Fact]
     public async Task ThrottlerSpacesEveryCall()
     {
