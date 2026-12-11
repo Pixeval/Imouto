@@ -35,7 +35,7 @@ public class InfrastructureTests
         var restored = Post.Deserialize(post.Serialize());
         using var provider = new ServiceCollection().AddBooruParsers().BuildServiceProvider();
         var service = provider.GetRequiredKeyedService<IGetArtworkService>(IPlatformInfo.Danbooru);
-        var page = await service.GetPageAsync(restored, 0);
+        var page = await service.GetPageAsync(restored, 0, TestContext.Current.CancellationToken);
         Assert.Equal(1, ((IPagedArtwork) restored).PageCount);
         Assert.Equal(post.SampleUrl, Assert.IsType<FileSource>(page.Display).Uri.AbsoluteUri);
         var original = Assert.IsType<FileSource>(page.Original);
@@ -45,7 +45,7 @@ public class InfrastructureTests
         Assert.Equal(post.PreviewUrl, preview.Uri.AbsoluteUri);
         Assert.Equal(post.Uploader, Assert.Single(((IArtworkInfo) restored).Uploaders));
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => service.GetPageAsync(restored, 1).AsTask());
+            () => service.GetPageAsync(restored, 1, TestContext.Current.CancellationToken).AsTask());
     }
 
     [Fact]
@@ -71,7 +71,7 @@ public class InfrastructureTests
         var restored = Post.Deserialize(post.Serialize());
         using var provider = new ServiceCollection().AddBooruParsers().BuildServiceProvider();
         var service = provider.GetRequiredKeyedService<IGetArtworkService>(IPlatformInfo.Danbooru);
-        var page = await service.GetPageAsync(restored, 0);
+        var page = await service.GetPageAsync(restored, 0, TestContext.Current.CancellationToken);
 
         var zip = Assert.IsType<ZipFrameSource>(page.Display);
         Assert.Equal(post.OriginalUrl, zip.Uri.AbsoluteUri);
@@ -91,9 +91,9 @@ public class InfrastructureTests
         var delay = TimeSpan.FromMilliseconds(50);
         var stopwatch = Stopwatch.StartNew();
 
-        await throttler.UseAsync(delay);
-        await throttler.UseAsync(delay);
-        await throttler.UseAsync(delay);
+        await throttler.UseAsync(delay, TestContext.Current.CancellationToken);
+        await throttler.UseAsync(delay, TestContext.Current.CancellationToken);
+        await throttler.UseAsync(delay, TestContext.Current.CancellationToken);
 
         stopwatch.Elapsed.Should().BeGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(80));
     }
@@ -135,18 +135,19 @@ public class InfrastructureTests
     [Fact]
     public async Task HistoryEnumeratorsStopOnEmptyPage()
     {
+        var token = TestContext.Current.CancellationToken;
         var loader = new Mock<IBooruApiLoader>();
-        loader.Setup(x => x.GetTagHistoryPageAsync(null, 100, default))
+        loader.Setup(x => x.GetTagHistoryPageAsync(null, 100, token))
             .ReturnsAsync(new HistorySearchResult<TagHistoryEntry>([], null));
-        loader.Setup(x => x.GetNoteHistoryPageAsync(null, 100, default))
+        loader.Setup(x => x.GetNoteHistoryPageAsync(null, 100, token))
             .ReturnsAsync(new HistorySearchResult<NoteHistoryEntry>([], null));
 
         var tags = await loader.Object
-            .GetTagHistoryToDateTimeAsync(DateTimeOffset.UtcNow)
-            .ToListAsync();
+            .GetTagHistoryToDateTimeAsync(DateTimeOffset.UtcNow, ct: token)
+            .ToListAsync(token);
         var notes = await loader.Object
-            .GetNoteHistoryToDateTimeAsync(DateTimeOffset.UtcNow)
-            .ToListAsync();
+            .GetNoteHistoryToDateTimeAsync(DateTimeOffset.UtcNow, ct: token)
+            .ToListAsync(token);
 
         tags.Should().BeEmpty();
         notes.Should().BeEmpty();

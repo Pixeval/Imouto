@@ -159,7 +159,7 @@ public class YandereApiLoader(IFlurlClientCache factory, IOptions<YandereSetting
             .SelectNodes("//*[@id='history']/tbody/tr")
             ?.Select(x =>
             {
-                var id = int.Parse(x.Attributes["id"].Value[1..]);
+                var id = int.Parse(x.GetRequiredAttribute("id")[1..]);
                 var data = x.SelectNodes("td")!;
                 return (id, data);
             })
@@ -296,9 +296,8 @@ public class YandereApiLoader(IFlurlClientCache factory, IOptions<YandereSetting
     private async Task<IReadOnlyList<Pool>> GetPoolsAsync(long postId, HtmlDocument postHtml)
     {
         var pools = postHtml.DocumentNode
-            .SelectNodes("//*[@id='post-view']/div[@class='status-notice']")
-            ?.Where(x => x.Attributes["id"]?.Value?[..4] is "pool")
-            .Select(x => int.Parse(x.Attributes["id"].Value[4..])) ?? [];
+            .SelectNodes("//*[@id='post-view']/div[@class='status-notice' and starts-with(@id,'pool')]")
+            ?.Select(x => int.Parse(x.GetRequiredAttribute("id")[4..])) ?? [];
 
         var tasks = pools.Select(poolId => GetPoolForPostAsync(poolId, postId)).ToList();
         await Task.WhenAll(tasks);
@@ -344,16 +343,15 @@ public class YandereApiLoader(IFlurlClientCache factory, IOptions<YandereSetting
     private static IReadOnlyList<Tag> GetTags(HtmlDocument postHtml) =>
     [
         .. postHtml.DocumentNode
-            .SelectSingleNode("//*[@id='tag-sidebar']")
-            .SelectNodes("li")
-            .Select(x =>
+            .SelectNodes("//*[@id='tag-sidebar']/li")
+            ?.Select(x =>
             {
-                var type = x.Attributes["class"].Value.Split('-').Last();
+                var type = x.GetRequiredAttribute("class").Split('-').Last();
                 var aNode = x.SelectSingleNode(@"a[last()]")!;
                 var name = aNode.InnerHtml;
 
                 return new Tag(type, name);
-            })
+            }) ?? []
     ];
 
     private static async Task SetAuthParameters(FlurlCall call, IOptions<YandereSettings> options)

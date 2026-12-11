@@ -236,15 +236,15 @@ public partial class GelbooruApiLoader(IFlurlClientCache factory, IOptions<Gelbo
             .SelectNodes("//*[@id='notes']/article")
             ?.Select(note =>
             {
-                var height = note.Attributes["data-height"].Value;
-                var width = note.Attributes["data-width"].Value;
-                var top = note.Attributes["data-y"].Value;
-                var left = note.Attributes["data-x"].Value;
+                var height = note.GetRequiredAttribute("data-height");
+                var width = note.GetRequiredAttribute("data-width");
+                var top = note.GetRequiredAttribute("data-y");
+                var left = note.GetRequiredAttribute("data-x");
 
                 var size = new Size(GetSizeInt(width), GetSizeInt(height));
                 var point = new Position(GetPositionInt(top), GetPositionInt(left));
 
-                var id = Convert.ToInt32(note.Attributes["data-id"].Value);
+                var id = Convert.ToInt32(note.GetRequiredAttribute("data-id"));
                 var text = note.InnerText;
 
                 return new Note(id.ToString(), text, point, size);
@@ -262,17 +262,14 @@ public partial class GelbooruApiLoader(IFlurlClientCache factory, IOptions<Gelbo
     private static IReadOnlyList<Tag> GetTags(HtmlDocument post)
         =>
         [
-            .. post.DocumentNode
-                .SelectSingleNode("//*[@id='tag-list']")!
-                .SelectNodes("li")!
-                .Where(x => x.Attributes["class"]?.Value.StartsWith("tag-type-") == true)
-                .Select(x =>
+            .. post.DocumentNode.SelectNodes("//*[@id='tag-list']/li[starts-with(@class,'tag-type-')]")
+                ?.Select(x =>
                 {
-                    var type = x.Attributes["class"].Value.Split('-')[^1];
+                    var type = x.GetRequiredAttribute("class").Split('-')[^1];
                     var name = x.SelectSingleNode("a")!.InnerHtml;
 
                     return new Tag(type, name);
-                })
+                }) ?? []
         ];
 
     private async Task<IReadOnlyList<Tag>> GetTagsAsync(GelbooruPost post)
@@ -379,7 +376,7 @@ public partial class GelbooruApiLoader(IFlurlClientCache factory, IOptions<Gelbo
 
         var id = int.Parse(idString);
 
-        var url = postHtml.DocumentNode.SelectSingleNode("//head/meta[@property='og:image']")!.Attributes["content"].Value;
+        var url = postHtml.DocumentNode.SelectSingleNode("//head/meta[@property='og:image']")!.GetRequiredAttribute("content");
         var md5 = url.Split('/')[^1].Split('.')[0];
 
         var dateString = postHtml.DocumentNode.SelectSingleNode("//li[contains (., 'Posted: ')]/text()[1]")!.InnerText[8..];
@@ -387,7 +384,7 @@ public partial class GelbooruApiLoader(IFlurlClientCache factory, IOptions<Gelbo
 
         var uploader = postHtml.DocumentNode.SelectSingleNode("//li[contains (., 'Posted: ')]/a/text()")?.InnerText ?? "Anonymous";
 
-        var source = postHtml.DocumentNode.SelectSingleNode("//li[contains (., 'Source: ')]/a[1]")?.Attributes["href"].Value;
+        var source = postHtml.DocumentNode.SelectSingleNode("//li[contains (., 'Source: ')]/a[1]")?.Attributes["href"]?.Value;
 
         var sizeString = postHtml.DocumentNode.SelectSingleNode("//li[contains (., 'Size: ')]/text()")!.InnerText;
         var size = sizeString.Split(':')[^1].Trim().Split('x').Select(int.Parse).ToList();

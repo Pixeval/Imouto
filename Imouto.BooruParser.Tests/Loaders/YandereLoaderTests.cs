@@ -98,7 +98,8 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
         {
             var loader = _loaderFixture.GetLoader();
 
-            var result = await loader.GetNoteHistoryToDateTimeAsync(DateTime.Now.AddHours(-5)).ToListAsync();
+            var result = await loader.GetNoteHistoryToDateTimeAsync(DateTime.Now.AddHours(-5), ct: TestContext.Current.CancellationToken)
+                .ToListAsync(TestContext.Current.CancellationToken);
 
             result.Should().NotBeEmpty();
             result.Should().HaveCountGreaterThanOrEqualTo(25);
@@ -110,7 +111,7 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
         {
             var loader = _loaderFixture.GetLoader();
 
-            var firstPage = await loader.GetNoteHistoryPageAsync(null);
+            var firstPage = await loader.GetNoteHistoryPageAsync(null, ct: TestContext.Current.CancellationToken);
 
             firstPage.NextToken?.Page.Should().Be("2");
         }
@@ -120,7 +121,7 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
         {
             var loader = _loaderFixture.GetLoader();
 
-            var firstPage = await loader.GetNoteHistoryPageAsync(new("2"));
+            var firstPage = await loader.GetNoteHistoryPageAsync(new("2"), ct: TestContext.Current.CancellationToken);
 
             firstPage.NextToken?.Page.Should().Be("3");
         }
@@ -133,7 +134,8 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
         {
             var loader = _loaderFixture.GetLoader();
 
-            var result = await loader.GetTagHistoryToDateTimeAsync(DateTimeOffset.Now.AddHours(-1)).ToListAsync();
+            var result = await loader.GetTagHistoryToDateTimeAsync(DateTimeOffset.Now.AddHours(-1), ct: TestContext.Current.CancellationToken)
+                .ToListAsync(TestContext.Current.CancellationToken);
 
             result.Should().NotBeEmpty();
             result[0].HistoryId.Should().BeGreaterThan(0);
@@ -146,7 +148,7 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
         {
             var loader = _loaderFixture.GetLoader();
 
-            var firstPage = await loader.GetTagHistoryFirstPageAsync();
+            var firstPage = await loader.GetTagHistoryFirstPageAsync(ct: TestContext.Current.CancellationToken);
 
             firstPage.Should().NotBeEmpty();
         }
@@ -156,7 +158,7 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
         {
             var loader = _loaderFixture.GetLoader();
 
-            var firstPage = await loader.GetTagHistoryPageAsync(null);
+            var firstPage = await loader.GetTagHistoryPageAsync(null, ct: TestContext.Current.CancellationToken);
 
             firstPage.NextToken?.Page.Should().Be("2");
         }
@@ -166,7 +168,7 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
         {
             var loader = _loaderFixture.GetLoader();
 
-            var firstPage = await loader.GetTagHistoryPageAsync(new("2"));
+            var firstPage = await loader.GetTagHistoryPageAsync(new("2"), ct: TestContext.Current.CancellationToken);
 
             firstPage.NextToken?.Page.Should().Be("3");
         }
@@ -175,10 +177,10 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
         public async Task ShouldGetTagHistoryFromIdToPresent()
         {
             var loader = _loaderFixture.GetLoader();
-            var firstTagHistoryPage = await loader.GetTagHistoryFirstPageAsync();
+            var firstTagHistoryPage = await loader.GetTagHistoryFirstPageAsync(ct: TestContext.Current.CancellationToken);
 
-            var result = await loader.GetTagHistoryFromIdToPresentAsync(firstTagHistoryPage[^1].HistoryId)
-                .ToListAsync();
+            var result = await loader.GetTagHistoryFromIdToPresentAsync(firstTagHistoryPage[^1].HistoryId, ct: TestContext.Current.CancellationToken)
+                .ToListAsync(TestContext.Current.CancellationToken);
 
             result.Should().NotBeEmpty();
             result.DistinctBy(x => x.HistoryId).Should().HaveCount(result.Count);
@@ -194,7 +196,8 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
         {
             var loader = _loaderFixture.GetLoader();
 
-            var result = await loader.GetTagHistoryFromIdToPresentAsync(4952686).ToListAsync();
+            var result = await loader.GetTagHistoryFromIdToPresentAsync(4952686, ct: TestContext.Current.CancellationToken)
+                .ToListAsync(TestContext.Current.CancellationToken);
 
             result.Should().NotBeEmpty();
             result.DistinctBy(x => x.HistoryId).Should().HaveCount(result.Count);

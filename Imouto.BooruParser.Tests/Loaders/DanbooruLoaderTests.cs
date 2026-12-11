@@ -32,7 +32,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
 
             var client = new HttpClient();
             client.DefaultRequestHeaders.Add("User-Agent", "UnitTestBot/1.0");
-            var result = await client.SendAsync(new(HttpMethod.Get, mediaUrl));
+            var result = await client.SendAsync(new(HttpMethod.Get, mediaUrl), TestContext.Current.CancellationToken);
             result.StatusCode.Should().Be(HttpStatusCode.OK);
         }
 
@@ -48,7 +48,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
             
             var client = new HttpClient();
             client.DefaultRequestHeaders.Add("User-Agent", "UnitTestBot/1.0");
-            var result = await client.SendAsync(new(HttpMethod.Get, mediaUrl));
+            var result = await client.SendAsync(new(HttpMethod.Get, mediaUrl), TestContext.Current.CancellationToken);
             result.StatusCode.Should().Be(HttpStatusCode.OK);
         }
 
@@ -135,7 +135,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
             var loader = _loaderFixture.GetLoaderWithoutAuth();
     
             var result = new List<NoteHistoryEntry>();
-            await foreach (var item in loader.GetNoteHistoryToDateTimeAsync(DateTime.Now.AddHours(-1))) 
+            await foreach (var item in loader.GetNoteHistoryToDateTimeAsync(DateTime.Now.AddHours(-1), ct: TestContext.Current.CancellationToken))
                 result.Add(item);
 
             result.Should().NotBeEmpty();
@@ -147,7 +147,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
     
-            var firstPage = await loader.GetNoteHistoryFirstPageAsync();
+            var firstPage = await loader.GetNoteHistoryFirstPageAsync(ct: TestContext.Current.CancellationToken);
     
             firstPage.Should().NotBeEmpty();
         }
@@ -156,10 +156,10 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         public async Task ShouldLoadNotesHistoryFromId()
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
-            var page = await loader.GetNoteHistoryPageAsync(new("3"));
+            var page = await loader.GetNoteHistoryPageAsync(new("3"), ct: TestContext.Current.CancellationToken);
     
             var result = new List<NoteHistoryEntry>();
-            await foreach (var item in loader.GetNoteHistoryFromIdToPresentAsync(page.Results[^1].HistoryId))
+            await foreach (var item in loader.GetNoteHistoryFromIdToPresentAsync(page.Results[^1].HistoryId, ct: TestContext.Current.CancellationToken))
                 result.Add(item);
     
             result.Should().HaveCountGreaterThanOrEqualTo(299);
@@ -173,7 +173,8 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
 
-            var result = await loader.GetTagHistoryToDateTimeAsync(DateTime.Now.AddHours(-1)).ToListAsync();
+            var result = await loader.GetTagHistoryToDateTimeAsync(DateTime.Now.AddHours(-1), ct: TestContext.Current.CancellationToken)
+                .ToListAsync(TestContext.Current.CancellationToken);
 
             result.Should().NotBeEmpty();
             result.DistinctBy(x => x.HistoryId).Should().HaveCount(result.Count);
@@ -184,7 +185,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
     
-            var firstPage = await loader.GetTagHistoryFirstPageAsync();
+            var firstPage = await loader.GetTagHistoryFirstPageAsync(ct: TestContext.Current.CancellationToken);
     
             firstPage.Should().NotBeEmpty();
             firstPage.Should().HaveCount(100);
@@ -195,7 +196,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
     
-            var firstPage = await loader.GetTagHistoryFirstPageAsync(1000);
+            var firstPage = await loader.GetTagHistoryFirstPageAsync(1000, ct: TestContext.Current.CancellationToken);
     
             firstPage.Should().NotBeEmpty();
             firstPage.Should().HaveCount(1000);
@@ -205,10 +206,10 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         public async Task ShouldLoadTagsHistoryFromId()
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
-            var page = await loader.GetTagHistoryPageAsync(new("3"));
+            var page = await loader.GetTagHistoryPageAsync(new("3"), ct: TestContext.Current.CancellationToken);
     
             var result = new List<TagHistoryEntry>();
-            await foreach (var item in loader.GetTagHistoryFromIdToPresentAsync(page.Results[^1].HistoryId))
+            await foreach (var item in loader.GetTagHistoryFromIdToPresentAsync(page.Results[^1].HistoryId, ct: TestContext.Current.CancellationToken))
                 result.Add(item);
     
             result.Should().HaveCountGreaterThanOrEqualTo(299);
@@ -220,7 +221,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
     
-            var page = await loader.GetTagHistoryPageAsync(new SearchToken("a43125946"));
+            var page = await loader.GetTagHistoryPageAsync(new SearchToken("a43125946"), ct: TestContext.Current.CancellationToken);
 
             var settings = new VerifySettings();
             settings.ScrubMember<TagHistoryEntry>(x => x.UpdatedAt);
@@ -232,7 +233,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
 
-            var firstPage = await loader.GetTagHistoryPageAsync(null);
+            var firstPage = await loader.GetTagHistoryPageAsync(null, ct: TestContext.Current.CancellationToken);
 
             firstPage.NextToken?.Page.Should().StartWith("b");
         }
@@ -242,7 +243,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
 
-            var firstPage = await loader.GetTagHistoryPageAsync(new("2"));
+            var firstPage = await loader.GetTagHistoryPageAsync(new("2"), ct: TestContext.Current.CancellationToken);
 
             firstPage.NextToken?.Page.Should().Be("3");
         }
@@ -252,7 +253,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
 
-            var firstPage = await loader.GetTagHistoryPageAsync(new("a100"));
+            var firstPage = await loader.GetTagHistoryPageAsync(new("a100"), ct: TestContext.Current.CancellationToken);
 
             firstPage.NextToken?.Page.Should().StartWith("a");
         }
@@ -262,7 +263,7 @@ public class DanbooruLoaderTests : IClassFixture<DanbooruApiLoaderFixture>, ICla
         {
             var loader = _loaderFixture.GetLoaderWithoutAuth();
 
-            var firstPage = await loader.GetTagHistoryPageAsync(new("b10000"));
+            var firstPage = await loader.GetTagHistoryPageAsync(new("b10000"), ct: TestContext.Current.CancellationToken);
 
             firstPage.NextToken?.Page.Should().StartWith("b");
         }

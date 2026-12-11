@@ -259,7 +259,7 @@ public class SankakuApiLoader : IBooruApiLoader, IBooruApiAccessor
             .Select(x =>
             {
                 var postId = x.SelectNodes("td")![1].SelectSingleNode("a")!.InnerHtml;
-                var dateString = x.SelectNodes("td")![5].Attributes["time_value"].Value;
+                var dateString = x.SelectNodes("td")![5].GetRequiredAttribute("time_value");
                 var date = DateTime.Parse(
                     dateString,
                     CultureInfo.InvariantCulture,
