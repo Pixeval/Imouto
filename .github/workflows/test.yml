@@ -37,7 +37,7 @@ jobs:
         run: dotnet build Imouto.BooruParser.slnx --configuration Release --no-restore
 
       - name: Test
-        run: dotnet test Imouto.BooruParser.slnx --configuration Release --no-build --filter "FullyQualifiedName!~FavoritePostAsyncMethod" --report-xunit-trx --results-directory TestResults
+        run: dotnet test Imouto.BooruParser.slnx --configuration Release --no-build --report-xunit-trx --results-directory TestResults
 
       - name: Test report
         uses: dorny/test-reporter@cfe4f467e06cc05e761e95598cef167f4cdde525 # v3.3.1

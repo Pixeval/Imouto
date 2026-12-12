@@ -49,7 +49,7 @@ var rule34 = new Rule34ApiLoader(
 var rPost = await rule34.GetPostAsync(8548333);
 
 // Sankaku supports string post ids; auth is optional but recommended
-// Requires ISankakuAuthManager via DI if you use AddBooruParsers; for manual usage see tests
+// AddBooruParsers registers ISankakuAuthManager for dependency injection.
 // Here is a minimal sample without DI (unauthorized):
 var sankaku = new SankakuApiLoader(
     new FlurlClientCache(),

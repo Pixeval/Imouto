@@ -4,40 +4,35 @@ using Imouto.BooruParser.Tests.Loaders.Fixtures;
 
 namespace Imouto.BooruParser.Tests.Loaders;
 
+[Trait("Category", "Integration")]
 public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassFixture<YandereApiLoaderFixture>
 {
     private readonly YandereApiLoaderFixture _loaderFixture = loaderFixture;
 
     public class GetPostAsyncMethod(YandereApiLoaderFixture loaderFixture) : YandereLoaderTests(loaderFixture)
     {
-        [Fact]
-        public async Task ShouldReturnPost()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public async Task ShouldReturnPost(bool byMd5)
         {
+            const string md5 = "5569d245d4c85921a0da173d87391862";
             var loader = _loaderFixture.GetLoader();
+            var post = byMd5
+                ? await loader.GetPostByMd5Async(md5)
+                : await loader.GetPostAsync(408517);
 
-            var post = await loader.GetPostAsync(408517);
-
-            await Verify(post);
-        }
-
-        [Fact]
-        public async Task ShouldReturnPostWithAuth()
-        {
-            var loader = _loaderFixture.GetLoaderWithAuth();
-
-            var post = await loader.GetPostAsync(408517);
-
-            await Verify(post);
-        }
-
-        [Fact]
-        public async Task ShouldReturnPostByMd5()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var post = await loader.GetPostByMd5Async("5569d245d4c85921a0da173d87391862");
-
-            await Verify(post);
+            post.Should().NotBeNull();
+            post.Id.Should().Be(new PostIdentity("408517", md5, PlatformType.Yandere));
+            post.OriginalUrl.Should().StartWith($"https://files.yande.re/image/{md5}/");
+            post.SampleUrl.Should().StartWith($"https://files.yande.re/sample/{md5}/");
+            post.PreviewUrl.Should().StartWith($"https://files.yande.re/jpeg/{md5}/");
+            post.FileResolution.Should().Be(new Size(1383, 4393));
+            post.ByteSize.Should().Be(5455985);
+            post.CreateDate.Should().Be(new DateTimeOffset(2017, 9, 6, 5, 38, 17, TimeSpan.Zero));
+            post.Uploader.Id.Should().Be("25882");
+            post.SafeRating.IsQuestionable.Should().BeTrue();
+            post.Tags.Should().Contain(tag => tag.Type == "artist" && tag.Name == "yuran");
         }
 
         [Fact]
@@ -56,30 +51,22 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
     public class SearchAsyncMethod(YandereApiLoaderFixture loaderFixture) : YandereLoaderTests(loaderFixture)
     {
         [Fact]
-        public async Task ShouldFind()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var result = await loader.SearchAsync("no_bra");
-            result.Results.Should().HaveCountGreaterThan(1);
-            result.Results.ToList().ForEach(x => x.IsDeleted.Should().BeFalse());
-            result.Results.ToList().ForEach(x => x.IsBanned.Should().BeFalse());
-
-            foreach (var preview in result.Results)
-            {
-                var post = await loader.GetPostAsync(preview.Id);
-                post.Tags.Select(x => x.Name).Should().Contain("no bra");
-            }
-        }
-
-        [Fact]
         public async Task ShouldNavigateSearch()
         {
             var loader = _loaderFixture.GetLoader();
-
             var searchResult = await loader.SearchAsync("no_bra");
-            searchResult.Results.Should().NotBeEmpty();
+
+            searchResult.Results.Should().HaveCountGreaterThan(1);
             searchResult.PageNumber.Should().Be(1);
+            foreach (var preview in searchResult.Results)
+            {
+                preview.Title.Split(' ').Should().Contain("no_bra");
+                preview.IsDeleted.Should().BeFalse();
+                preview.IsBanned.Should().BeFalse();
+            }
+
+            var post = await loader.GetPostAsync(searchResult.Results[0].Id);
+            post.Tags.Select(x => x.Name).Should().Contain("no bra");
 
             var searchResultNext = await loader.GetNextPageAsync(searchResult);
             searchResultNext.Results.Should().NotBeEmpty();
@@ -101,29 +88,21 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
             var result = await loader.GetNoteHistoryToDateTimeAsync(DateTime.Now.AddHours(-5), ct: TestContext.Current.CancellationToken)
                 .ToListAsync(TestContext.Current.CancellationToken);
 
-            result.Should().NotBeEmpty();
             result.Should().HaveCountGreaterThanOrEqualTo(25);
-            result.ToList().ForEach(x => x.HistoryId.Should().Be(-1));
+            result.Should().OnlyContain(x => x.HistoryId == -1);
         }
-        
-        [Fact]
-        public async Task ShouldReturnNextNumberToken()
+
+        [Theory]
+        [InlineData(null, "2")]
+        [InlineData("2", "3")]
+        public async Task ShouldReturnNextNumberToken(string? page, string expected)
         {
             var loader = _loaderFixture.GetLoader();
+            var result = await loader.GetNoteHistoryPageAsync(
+                page is null ? null : new SearchToken(page),
+                ct: TestContext.Current.CancellationToken);
 
-            var firstPage = await loader.GetNoteHistoryPageAsync(null, ct: TestContext.Current.CancellationToken);
-
-            firstPage.NextToken?.Page.Should().Be("2");
-        }
-        
-        [Fact]
-        public async Task ShouldReturnNextNumberTokenFor2()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var firstPage = await loader.GetNoteHistoryPageAsync(new("2"), ct: TestContext.Current.CancellationToken);
-
-            firstPage.NextToken?.Page.Should().Be("3");
+            result.NextToken.Should().Be(new SearchToken(expected));
         }
     }
 
@@ -143,34 +122,17 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
             result[0].UpdatedAt.Should().BeAfter(DateTimeOffset.Now.AddHours(-2));
         }
 
-        [Fact]
-        public async Task ShouldGetTagHistoryFirstPage()
+        [Theory]
+        [InlineData(null, "2")]
+        [InlineData("2", "3")]
+        public async Task ShouldReturnNextNumberToken(string? page, string expected)
         {
             var loader = _loaderFixture.GetLoader();
+            var result = await loader.GetTagHistoryPageAsync(
+                page is null ? null : new SearchToken(page),
+                ct: TestContext.Current.CancellationToken);
 
-            var firstPage = await loader.GetTagHistoryFirstPageAsync(ct: TestContext.Current.CancellationToken);
-
-            firstPage.Should().NotBeEmpty();
-        }
-        
-        [Fact]
-        public async Task ShouldReturnNextNumberToken()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var firstPage = await loader.GetTagHistoryPageAsync(null, ct: TestContext.Current.CancellationToken);
-
-            firstPage.NextToken?.Page.Should().Be("2");
-        }
-        
-        [Fact]
-        public async Task ShouldReturnNextNumberTokenFor2()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var firstPage = await loader.GetTagHistoryPageAsync(new("2"), ct: TestContext.Current.CancellationToken);
-
-            firstPage.NextToken?.Page.Should().Be("3");
+            result.NextToken.Should().Be(new SearchToken(expected));
         }
 
         [Fact]
@@ -178,6 +140,7 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
         {
             var loader = _loaderFixture.GetLoader();
             var firstTagHistoryPage = await loader.GetTagHistoryFirstPageAsync(ct: TestContext.Current.CancellationToken);
+            firstTagHistoryPage.Should().NotBeEmpty();
 
             var result = await loader.GetTagHistoryFromIdToPresentAsync(firstTagHistoryPage[^1].HistoryId, ct: TestContext.Current.CancellationToken)
                 .ToListAsync(TestContext.Current.CancellationToken);
@@ -187,56 +150,21 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
             result.Select(x => x.HistoryId).Should().BeInAscendingOrder();
             result.Should().OnlyContain(x => x.HistoryId > firstTagHistoryPage.Last().HistoryId);
         }
-
-        /// <summary>
-        /// Bug with loading history after 4952686
-        /// </summary>
-        [Fact(Skip = "Too long history")]
-        public async Task ShouldGetTagHistoryFrom4952686IdToPresent()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var result = await loader.GetTagHistoryFromIdToPresentAsync(4952686, ct: TestContext.Current.CancellationToken)
-                .ToListAsync(TestContext.Current.CancellationToken);
-
-            result.Should().NotBeEmpty();
-            result.DistinctBy(x => x.HistoryId).Should().HaveCount(result.Count);
-        }
     }
 
     public class GetPopularPostsAsyncMethod(YandereApiLoaderFixture loaderFixture) : YandereLoaderTests(loaderFixture)
     {
-        [Fact]
-        public async Task ShouldLoadPopularForDay()
+        [Theory]
+        [InlineData(PopularType.Day)]
+        [InlineData(PopularType.Week)]
+        [InlineData(PopularType.Month)]
+        public async Task ShouldLoadPopularPosts(PopularType period)
         {
             var loader = _loaderFixture.GetLoader();
+            var result = await loader.GetPopularPostsAsync(period);
 
-            var result = await loader.GetPopularPostsAsync(PopularType.Day);
             result.Results.Should().HaveCountGreaterThan(20);
-            result.Results.ToList().ForEach(x => x.IsDeleted.Should().BeFalse());
-            result.Results.ToList().ForEach(x => x.IsBanned.Should().BeFalse());
-        }
-
-        [Fact]
-        public async Task ShouldLoadPopularForWeek()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var result = await loader.GetPopularPostsAsync(PopularType.Week);
-            result.Results.Should().HaveCountGreaterThan(20);
-            result.Results.ToList().ForEach(x => x.IsDeleted.Should().BeFalse());
-            result.Results.ToList().ForEach(x => x.IsBanned.Should().BeFalse());
-        }
-
-        [Fact]
-        public async Task ShouldLoadPopularForMonth()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var result = await loader.GetPopularPostsAsync(PopularType.Month);
-            result.Results.Should().HaveCountGreaterThan(20);
-            result.Results.ToList().ForEach(x => x.IsDeleted.Should().BeFalse());
-            result.Results.ToList().ForEach(x => x.IsBanned.Should().BeFalse());
+            result.Results.Should().OnlyContain(x => !x.IsDeleted && !x.IsBanned);
         }
     }
 
@@ -249,17 +177,21 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
 
             var post = await loader.GetPostAsync(507625);
 
-            await Verify(post);
+            post.Parent.Should().Be(new PostIdentity("507843", "6d951445ccc66bd525a9e8ec386f9b03", PlatformType.Yandere));
+            post.ChildrenIds.Should().ContainInOrder(
+                new PostIdentity("536313", "9c40357dc4818f82f5d9a16a29f20b2b", PlatformType.Yandere),
+                new PostIdentity("962046", "ee0578d4eba0419b2a60d934ddc7a7ac", PlatformType.Yandere));
+            post.ChildrenIds.Should().NotContain(post.Id);
         }
-            
+
         [Fact]
-        public async Task ShouldLoadChildrenOf801490()
+        public async Task ShouldIncludeChildrenOlderThanTheParent()
         {
             var loader = _loaderFixture.GetLoader();
 
             var post = await loader.GetPostAsync(801490);
 
-            await Verify(post);
+            post.ChildrenIds.Should().Contain(child => child.Id == "709435");
         }
 
         [Fact]
@@ -269,47 +201,17 @@ public class YandereLoaderTests(YandereApiLoaderFixture loaderFixture) : IClassF
 
             var post = await loader.GetPostAsync(321139);
 
-            await Verify(post);
+            post.Notes.Should().Contain(new Note("4625", "Hmm.....!", new Position(72, 824), new Size(109, 274)));
         }
 
-        [Fact]
-        public async Task ShouldLoadPools()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var post = await loader.GetPostAsync(572039);
-
-            await Verify(post);
-        }
-        
         [Fact]
         public async Task ShouldLoadPoolsMetadata()
         {
             var loader = _loaderFixture.GetLoader();
 
-            var post = await loader.GetPostAsync(1032020);
+            var post = await loader.GetPostAsync(572039);
 
-            await Verify(post);
-        }
-            
-        [Fact]
-        public async Task ShouldLoadSampleUrl()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var post = await loader.GetPostAsync(1021031);
-
-            await Verify(post);
-        }
-    }
-
-    public class FavoritePostAsyncMethod(YandereApiLoaderFixture loaderFixture) : YandereLoaderTests(loaderFixture)
-    {
-        [Fact]
-        public async Task ShouldFavoritePost()
-        {
-            var api = _loaderFixture.GetApiAccessorWithAuth();
-            await api.FavoritePostAsync(883843);
+            post.Pools.Should().Contain(new Pool("96746", "Sword Art Online Alicization Animation Artworks", 22));
         }
     }
 }

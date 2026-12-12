@@ -1,172 +1,103 @@
 using AwesomeAssertions;
-using Imouto.BooruParser.Tests.Loaders.Fixtures;
+using Flurl.Http.Configuration;
+using Flurl.Http.Testing;
+using Imouto.BooruParser.Implementations.Rule34;
+using Microsoft.Extensions.Options;
 
 namespace Imouto.BooruParser.Tests.Loaders;
 
-public class Rule34LoaderTests(Rule34ApiLoaderFixture loaderFixture) : IClassFixture<Rule34ApiLoaderFixture>
+public sealed class Rule34LoaderTests
 {
-    private readonly Rule34ApiLoaderFixture _loaderFixture = loaderFixture;
+    private const string Endpoint = "https://api.rule34.xxx/index.php*";
+    private const string Hash = "0123456789abcdef0123456789abcdef";
 
-    public class GetPostAsyncMethod(Rule34ApiLoaderFixture loaderFixture) : Rule34LoaderTests(loaderFixture)
+    private readonly Rule34ApiLoader _loader = new(new FlurlClientCache(), Options.Create(new Rule34Settings
     {
-        [Fact]
-        public async Task ShouldReturnPost()
-        {
-            var loader = _loaderFixture.GetLoader();
+        ApiKey = "test",
+        UserId = 1,
+        BotUserAgent = "Imouto.Tests",
+        PauseBetweenRequestsInMs = 0
+    }));
 
-            var post = await loader.GetPostAsync(8548333);
+    [Fact]
+    public async Task ShouldPreferDetailedTagsWhenLookingUpById()
+    {
+        using var http = new HttpTest();
+        http.RespondWith(
+            $$"""
+            [{
+                "id": 42, "hash": "{{Hash}}", "rating": "explicit", "change": 86400,
+                "owner": "art_studio", "tags": "blue_sky artist_name",
+                "tag_info": [{"type":"tag","tag":"blue_sky"}, {"type":"artist","tag":"artist_name"}]
+            }]
+            """);
 
-            post.Should().NotBeNull();
-            post.OriginalUrl.Should().Be("https://api-cdn-mp4.rule34.xxx/images/7492/42936037bc650b4d38bc9f6df355b0f1.mp4");
-            post.Id.GetIntId().Should().Be(8548333);
-            post.Id.Md5Hash.Should().Be("42936037bc650b4d38bc9f6df355b0f1");
-            post.Notes.Should().BeEmpty();
-            post.Tags.Should().HaveCount(110);
+        var post = await _loader.GetPostAsync(42);
 
-            foreach (var postTag in post.Tags)
-            {
-                postTag.Name.Should().NotBeNullOrWhiteSpace();
-                postTag.Type.Should().NotBeNullOrWhiteSpace();
-                postTag.Type.Should().BeOneOf("general", "copyright", "character", "circle", "artist", "metadata");
-            }
-            
-            post.Parent.Should().BeNull();
-            post.Pools.Should().BeNull();
-            post.SafeRating.IsExplicit.Should().Be(true);
-            post.Source.Should().Be("");
-            post.ChildrenIds.Should().BeNull();
-            post.ExistState.Should().Be(ExistState.Exist);
-            post.FileResolution.Should().Be(new Size(1920, 1440));
-            post.CreateDate.Should().Be(new DateTimeOffset(2025, 4, 8, 16, 34, 42, TimeSpan.Zero));
-            post.SampleUrl.Should().Be("https://api-cdn.rule34.xxx/images/7492/42936037bc650b4d38bc9f6df355b0f1.jpg");
-            post.Uploader.Name.Should().Be("nebushad");
-            
-            // isn't supported in gelbooru
-            post.ByteSize.Should().Be(0);
-            post.Uploader.Id.Should().Be("-1");
-            post.UgoiraFrameDelays.Should().BeNull();
-        }
-
-        [Fact]
-        public async Task ShouldReturnPostByMd5()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var post = await loader.GetPostByMd5Async("42936037bc650b4d38bc9f6df355b0f1");
-
-            post.Should().NotBeNull();
-            post.OriginalUrl.Should().Be("https://api-cdn-mp4.rule34.xxx/images/7492/42936037bc650b4d38bc9f6df355b0f1.mp4");
-            post.Id.GetIntId().Should().Be(8548333);
-            post.Id.Md5Hash.Should().Be("42936037bc650b4d38bc9f6df355b0f1");
-            post.Notes.Should().BeEmpty();
-            post.Tags.Should().HaveCount(110);
-
-            foreach (var postTag in post.Tags)
-            {
-                postTag.Name.Should().NotBeNullOrWhiteSpace();
-                postTag.Type.Should().NotBeNullOrWhiteSpace();
-                postTag.Type.Should().BeOneOf("general", "copyright", "character", "circle", "artist", "metadata");
-            }
-            
-            post.Parent.Should().BeNull();
-            post.Pools.Should().BeNull();
-            post.SafeRating.IsExplicit.Should().Be(true);
-            post.Source.Should().Be("");
-            post.ChildrenIds.Should().BeNull();
-            post.ExistState.Should().Be(ExistState.Exist);
-            post.FileResolution.Should().Be(new Size(1920, 1440));
-            post.CreateDate.Should().Be(new DateTimeOffset(2025, 4, 8, 16, 34, 42, TimeSpan.Zero));
-            post.SampleUrl.Should().Be("https://api-cdn.rule34.xxx/images/7492/42936037bc650b4d38bc9f6df355b0f1.jpg");
-            post.Uploader.Name.Should().Be("nebushad");
-            
-            // isn't supported in gelbooru
-            post.ByteSize.Should().Be(0);
-            post.Uploader.Id.Should().Be("-1");
-            post.UgoiraFrameDelays.Should().BeNull();
-        }
-
-        [Fact]
-        public async Task ShouldThrowPostNotFoundException()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            Func<Task> action = () => loader.GetPostAsync("999999999");
-
-            var exception = await action.Should().ThrowAsync<PostNotFoundException>();
-            exception.Which.PostId.Should().Be("999999999");
-            exception.Which.Booru.Should().Be("Rule34");
-        }
+        http.ShouldHaveCalled(Endpoint).WithQueryParams(new { s = "post", id = 42, fields = "tag_info" });
+        http.CallLog.Should().ContainSingle();
+        post.Id.Should().Be(new PostIdentity("42", Hash, PlatformType.Rule34));
+        post.Tags.Should().Equal(new Tag("general", "blue sky"), new Tag("artist", "artist name"));
+        post.Uploader.Name.Should().Be("art studio");
+        post.CreateDate.Should().Be(DateTimeOffset.UnixEpoch.AddDays(1));
     }
 
-    public class SearchAsyncMethod(Rule34ApiLoaderFixture loaderFixture) : Rule34LoaderTests(loaderFixture)
+    [Fact]
+    public async Task ShouldFallBackToPlainTagsAndLoadActiveNotesByMd5()
     {
-        [Fact]
-        public async Task SearchAsyncShouldFind()
-        {
-            var loader = _loaderFixture.GetLoader();
+        using var http = new HttpTest();
+        http.RespondWith(
+            $$"""
+            [{
+                "id": 42, "hash": "{{Hash}}", "rating": "explicit", "owner": "studio",
+                "tags": "blue_sky  clouds", "has_notes": true
+            }]
+            """);
+        http.RespondWith(
+            """
+            <notes>
+                <note id="10" x="0" y="0" width="1" height="2" body="Last"/>
+                <note id="3" is_active="False"/>
+                <note id="2" x="7" y="13" width="23" height="31" body="A &amp; B"/>
+            </notes>
+            """);
 
-            var result = await loader.SearchAsync("no_bra");
-            result.Results.Should().HaveCount(20);
-            result.Results.ToList().ForEach(x => x.IsDeleted.Should().BeFalse());
-            result.Results.ToList().ForEach(x => x.IsBanned.Should().BeFalse());
+        var post = await _loader.GetPostByMd5Async(Hash);
 
-            foreach (var preview in result.Results)
-            {
-                var post = await loader.GetPostAsync(preview.Id);
-                post.Tags.Select(x => x.Name).Should().Contain("no bra");
-            }
-        }
-
-        [Fact]
-        public async Task ShouldNavigateSearch()
-        {
-            var loader = _loaderFixture.GetLoader();
-
-            var searchResult = await loader.SearchAsync("no_bra");
-            searchResult.Results.Should().NotBeEmpty();
-            searchResult.PageNumber.Should().Be(0);
-
-            var searchResultNext = await loader.GetNextPageAsync(searchResult);
-            searchResultNext.Results.Should().NotBeEmpty();
-            searchResultNext.PageNumber.Should().Be(1);
-
-            var searchResultPrev = await loader.GetPreviousPageAsync(searchResultNext);
-            searchResultPrev.Results.Should().NotBeEmpty();
-            searchResultPrev.PageNumber.Should().Be(0);
-        }
+        http.ShouldHaveCalled(Endpoint).WithQueryParams(new { tags = $"md5:{Hash}", fields = "tag_info" });
+        http.ShouldHaveCalled(Endpoint).WithQueryParams(new { s = "note", post_id = 42 });
+        post.Should().NotBeNull();
+        post.Tags.Should().Equal(new Tag("general", "blue sky"), new Tag("general", "clouds"));
+        post.Notes.Should().Equal(
+            new Note("2", "A & B", new Position(13, 7), new Size(23, 31)),
+            new Note("10", "Last", new Position(0, 0), new Size(1, 2)));
     }
 
-    public class GetPostMetadataMethod(Rule34ApiLoaderFixture fixture) : Rule34LoaderTests(fixture)
+    [Fact]
+    public async Task ShouldThrowForMissingIdButReturnNullForMissingHash()
     {
-        [Fact]
-        public async Task ShouldLoadNotes()
-        {
-            var loader = _loaderFixture.GetLoader();
+        using var http = new HttpTest();
+        http.RespondWith("[]");
 
-            var post = await loader.GetPostAsync(6204314);
+        var exception = await Assert.ThrowsAsync<PostNotFoundException>(() => _loader.GetPostAsync(42));
+        exception.PostId.Should().Be("42");
+        exception.Booru.Should().Be("Rule34");
+        (await _loader.GetPostByMd5Async(Hash)).Should().BeNull();
+    }
 
-            post.Notes.Should().HaveCount(2);
-            
-            post.Notes[0].Id.Should().Be("93525");
-            post.Notes[0].Text.Should().Be("Slap");
-            post.Notes[0].Point.Should().Be(new Position(8, 77));
-            post.Notes[0].Size.Should().Be(new Size(257, 378));
-            
-            post.Notes.ElementAt(1).Id.Should().Be("93526");
-            post.Notes.ElementAt(1).Text.Should().Be("Slap");
-            post.Notes.ElementAt(1).Point.Should().Be(new Position(33, 1131));
-            post.Notes.ElementAt(1).Size.Should().Be(new Size(178, 524));
-        }
-            
-        [Fact]
-        public async Task ShouldLoadSampleUrl()
-        {
-            var loader = _loaderFixture.GetLoader();
+    [Fact]
+    public async Task ShouldKeepSearchTagsWhenNavigatingBothDirections()
+    {
+        using var http = new HttpTest();
+        http.RespondWith("""[{"id":42,"tags":"blue_sky"}]""");
 
-            var post = await loader.GetPostAsync(8548333);
+        var first = await _loader.SearchAsync("blue_sky");
+        var next = await _loader.GetNextPageAsync(first);
+        var previous = await _loader.GetPreviousPageAsync(next);
 
-            post.Should().NotBeNull();
-            post.SampleUrl.Should().NotBeNull();
-        }
+        first.Results.Single().Title.Should().Be("blue_sky");
+        (first.PageNumber, next.PageNumber, previous.PageNumber).Should().Be((0, 1, 0));
+        http.ShouldHaveCalled(Endpoint).WithQueryParams(new { tags = "blue_sky", pid = 0 }).Times(2);
+        http.ShouldHaveCalled(Endpoint).WithQueryParams(new { tags = "blue_sky", pid = 1 }).Times(1);
     }
 }

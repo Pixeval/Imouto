@@ -9,7 +9,6 @@ using Imouto.BooruParser.Implementations.Yandere;
 using Microsoft.Extensions.DependencyInjection;
 using Misaki;
 using Moq;
-using Xunit;
 
 namespace Imouto.BooruParser.Tests;
 
